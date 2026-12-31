@@ -1,7 +1,7 @@
 // Verbindet die App mit Firebase (Anmeldung, Datenbank, Fotos) und mit Android.
 import { initializeApp, deleteApp } from 'firebase/app';
 import { initializeAuth, indexedDBLocalPersistence, inMemoryPersistence, onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail, createUserWithEmailAndPassword, deleteUser } from 'firebase/auth';
-import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, getDoc, getDocFromCache, getDocs, setDoc, deleteDoc, onSnapshot, writeBatch, Timestamp, Bytes, terminate, clearIndexedDbPersistence } from 'firebase/firestore';
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, getDoc, getDocFromCache, getDocs, setDoc, deleteDoc, onSnapshot, query, where, writeBatch, Timestamp, Bytes, terminate, clearIndexedDbPersistence } from 'firebase/firestore';
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
@@ -26,6 +26,8 @@ function sent(p) {
   const guarded = p.catch(e => { if (waiting) throw e; dispatchEvent(new CustomEvent('late-error', { detail: e })); });
   return Promise.race([guarded, new Promise(r => setTimeout(r, 2500))]).finally(() => { waiting = false; });
 }
+// Mitglieder dürfen nur Pferdedaten abfragen, die Regeln lehnen alles andere ab
+const view = c => { const r = collection(db, c); return fb.me?.role === 'chef' ? r : c === 'pets' ? query(r, where('kind', '==', 'pferd')) : ['entries', 'plans', 'docs'].includes(c) ? query(r, where('pferd', '==', true)) : r; };
 const snap = s => ({ id: s.id, exists: s.exists(), data: () => s.data(), metadata: s.metadata });
 const dbApi = {
   doc: path => {
@@ -39,7 +41,7 @@ const dbApi = {
     };
   },
   collection: path => ({
-    onSnapshot: (n, e) => onSnapshot(collection(db, path), { includeMetadataChanges: true }, q => n({ docs: q.docs.map(snap), metadata: q.metadata }), e),
+    onSnapshot: (n, e) => onSnapshot(view(path), { includeMetadataChanges: true }, q => n({ docs: q.docs.map(snap), metadata: q.metadata }), e),
   }),
 };
 

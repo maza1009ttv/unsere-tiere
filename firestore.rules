@@ -38,23 +38,43 @@ service cloud.firestore {
         && request.resource.data.invite is string
         && eingeladen(request.resource.data.invite);
     }
+    // Mitglieder sehen und bearbeiten nur Pferde, alles andere bleibt bei den Verwaltern
     match /pets/{id} {
-      allow read, create, update: if mitglied();
+      allow read: if chef() || (resource.data.kind == 'pferd' && mitglied());
+      allow create: if chef() || (request.resource.data.kind == 'pferd' && mitglied());
+      allow update: if chef() || (resource.data.kind == 'pferd' && request.resource.data.kind == 'pferd' && mitglied());
       allow delete: if chef();
     }
     match /people/{id} {
       allow read, create, update: if mitglied();
       allow delete: if chef();
     }
-    match /entries/{id} { allow read, write: if mitglied(); }
-    match /plans/{id} { allow read, write: if mitglied(); }
-    match /docs/{id} { allow read, write: if mitglied(); }
+    match /entries/{id} {
+      allow read, delete: if chef() || (resource.data.pferd == true && mitglied());
+      allow create: if chef() || (request.resource.data.pferd == true && mitglied());
+      allow update: if chef() || (resource.data.pferd == true && request.resource.data.pferd == true && mitglied());
+    }
+    match /plans/{id} {
+      allow read, delete: if chef() || (resource.data.pferd == true && mitglied());
+      allow create: if chef() || (request.resource.data.pferd == true && mitglied());
+      allow update: if chef() || (resource.data.pferd == true && request.resource.data.pferd == true && mitglied());
+    }
+    match /docs/{id} {
+      allow read, delete: if chef() || (resource.data.pferd == true && mitglied());
+      allow create: if chef() || (request.resource.data.pferd == true && mitglied());
+      allow update: if chef() || (resource.data.pferd == true && request.resource.data.pferd == true && mitglied());
+    }
     match /absences/{id} { allow read, write: if mitglied(); }
     match /info/{id} { allow read, write: if mitglied(); }
     match /ticks/{id} { allow read, write: if mitglied(); }
+    // Fotos: nur einzeln über ihre zufällige Kennung abrufbar, auflisten dürfen nur Verwalter
     match /files/{id} {
-      allow read, write: if mitglied();
-      match /parts/{n} { allow read, write: if mitglied(); }
+      allow get, create, delete: if mitglied();
+      allow list, update: if chef();
+      match /parts/{n} {
+        allow get, create, delete: if mitglied();
+        allow list, update: if chef();
+      }
     }
   }
 }

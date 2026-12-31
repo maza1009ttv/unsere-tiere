@@ -10,6 +10,10 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/members/$(request.auth.uid))
         && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role == 'mitglied');
     }
+    // Pferde, deren Kosten ein Verwalter für diese Person freigegeben hat
+    function freigegeben() {
+      return get(/databases/$(database)/documents/members/$(request.auth.uid)).data.get('kosten', []);
+    }
     // Einladung gültig, noch frei und wird im selben Schritt von dieser Person verbraucht
     function eingeladen(code) {
       return get(/databases/$(database)/documents/invites/$(code)).data.usedBy == null
@@ -72,17 +76,33 @@ service cloud.firestore {
       allow update: if chef() || (resource.data.pferd == true && request.resource.data.pferd == true && mitglied());
     }
     // Rechnungen darf jeder hochladen, sehen können sie danach nur Verwalter
+    // und über den Bereich „anteile“ Personen, für die das Pferd freigegeben ist
     match /docs/{id} {
-      allow read, delete: if chef() || (resource.data.pferd == true && mitglied());
+      allow read: if chef() || (resource.data.pferd == true && mitglied());
+      allow delete: if chef() || (mitglied() && (resource.data.pferd == true || resource.data.pet in freigegeben()));
       allow create: if chef() || ((request.resource.data.pferd == true || request.resource.data.kind == 'Rechnung') && mitglied());
-      allow update: if chef() || (resource.data.pferd == true && (request.resource.data.pferd == true || request.resource.data.kind == 'Rechnung') && mitglied());
+      allow update: if chef() || (mitglied() && request.resource.data.pet == resource.data.pet
+        && (resource.data.pferd == true || resource.data.pet in freigegeben())
+        && (request.resource.data.pferd == true || request.resource.data.kind == 'Rechnung'));
     }
-    // Beträge: eintragen darf jeder, lesen nur Verwalter. Mitglieder ändern nur Beträge zu Einträgen (e_...)
+    // Beträge: eintragen darf jeder, lesen nur Verwalter. Ändern dürfen Mitglieder Beträge zu
+    // Einträgen (e_...) und einzelne Kosten von Pferden, die für sie freigegeben sind
     match /costs/{id} {
+      function darf() {
+        return mitglied() && resource.data.pferd == true
+          && (id.matches('e_.*') || resource.data.pets in freigegeben());
+      }
       allow read: if chef();
       allow create: if chef() || (request.resource.data.pferd == true && mitglied());
-      allow update: if chef() || (id.matches('e_.*') && resource.data.pferd == true && request.resource.data.pferd == true && mitglied());
-      allow delete: if chef() || (id.matches('e_.*') && resource.data.pferd == true && mitglied());
+      allow update: if chef() || (darf() && request.resource.data.pferd == true
+        && request.resource.data.pets == resource.data.pets);
+      allow delete: if chef() || darf();
+    }
+    // Kostenanteile (posten) und Rechnungen pro Pferd: lesen Verwalter und Personen, für die das Pferd freigegeben ist
+    match /anteile/{pferd}/{bereich}/{id} {
+      allow read: if chef() || (mitglied() && pferd in freigegeben());
+      allow create: if chef() || (request.resource.data.pferd == true && mitglied());
+      allow update, delete: if chef() || (mitglied() && (id.matches('e_.*') || pferd in freigegeben()));
     }
     // Schwarzes Brett: alle lesen und schreiben, ändern nur eigene Meldungen
     match /notes/{id} {

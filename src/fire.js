@@ -135,6 +135,7 @@ const fb = window.fb = {
   async removeMember(id) { // Ohne Mitgliedseintrag lassen die Regeln niemanden mehr herein
     await deleteDoc(doc(db, 'members/' + id)); await deleteDoc(doc(db, 'mails/' + id));
   },
+  setKosten: (id, list) => sent(setDoc(doc(db, 'members/' + id), { kosten: list }, { merge: true })),
   setRole: (id, role) => sent(setDoc(doc(db, 'members/' + id), { role }, { merge: true })),
   async logout() { await signOut(auth); await terminate(db).catch(() => {}); await clearIndexedDbPersistence(db).catch(() => {}); location.reload(); },
   async askNotify() { return native && (await LocalNotifications.requestPermissions()).display === 'granted'; },
@@ -226,7 +227,7 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 window.claude = { use: async n => { await access; return n === 'db' ? dbApi : n === 'assets' ? assetsApi : null; } };
 access.then(async () => {
-  onSnapshot(collection(db, 'members'), q => { fb.members = q.docs.map(d => ({ id: d.id, ...d.data() })); dispatchEvent(new Event('members')); }, () => {});
+  onSnapshot(collection(db, 'members'), q => { fb.members = q.docs.map(d => ({ id: d.id, ...d.data() })); fb.me.kosten = fb.members.find(m => m.id === fb.me.id)?.kosten || []; dispatchEvent(new Event('members')); }, () => {});
   if (fb.me.role === 'chef') {
     onSnapshot(collection(db, 'mails'), q => { fb.mails = Object.fromEntries(q.docs.map(d => [d.id, d.data().email])); dispatchEvent(new Event('members')); }, () => {});
     // E-Mail-Adressen aus früheren Versionen in den geschützten Bereich verschieben

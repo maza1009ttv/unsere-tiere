@@ -1,0 +1,37 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Verwalter: Nutzer-UIDs aus Firebase, Authentication, Nutzer
+    function chef() {
+      return request.auth != null && request.auth.uid in ['ggTdMFuDVnWmPTDnrXM3kQYLHBS2', 'nHrZzeXdwOXp8ITQpt3HiaD9DQk1'];
+    }
+    function mitglied() {
+      return chef() || (request.auth != null
+        && exists(/databases/$(database)/documents/members/$(request.auth.uid))
+        && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role == 'mitglied');
+    }
+    match /members/{uid} {
+      allow get: if request.auth != null && (request.auth.uid == uid || mitglied());
+      allow list: if mitglied();
+      allow write: if chef();
+    }
+    match /pets/{id} {
+      allow read, create, update: if mitglied();
+      allow delete: if chef();
+    }
+    match /people/{id} {
+      allow read, create, update: if mitglied();
+      allow delete: if chef();
+    }
+    match /entries/{id} { allow read, write: if mitglied(); }
+    match /plans/{id} { allow read, write: if mitglied(); }
+    match /docs/{id} { allow read, write: if mitglied(); }
+    match /absences/{id} { allow read, write: if mitglied(); }
+    match /info/{id} { allow read, write: if mitglied(); }
+    match /ticks/{id} { allow read, write: if mitglied(); }
+    match /files/{id} {
+      allow read, write: if mitglied();
+      match /parts/{n} { allow read, write: if mitglied(); }
+    }
+  }
+}

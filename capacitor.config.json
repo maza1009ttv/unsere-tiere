@@ -1,0 +1,7 @@
+{
+  "appId": "de.familie.unseretiere",
+  "appName": "Unsere Tiere",
+  "webDir": "www",
+  "backgroundColor": "#14264d",
+  "plugins": { "LocalNotifications": { "smallIcon": "ic_stat_pfote", "iconColor": "#14264D" } }
+}

@@ -89,7 +89,7 @@ async function toCache(name, blob) { // in Stücken, damit auch große Sicherung
 function download(href, name) { const a = document.createElement('a'); a.href = href; a.download = name; document.body.append(a); a.click(); a.remove(); }
 
 const fb = window.fb = {
-  native, me: null, members: [], invites: [], update: null, apk: `https://github.com/${REPO}/releases/latest/download/Unsere-Tiere.apk`, urls, url,
+  native, me: null, members: [], mails: {}, invites: [], update: null, apk: `https://github.com/${REPO}/releases/latest/download/Unsere-Tiere.apk`, urls, url,
   async openPdf(id) {
     if (!native) { const w = open('', '_blank'); const u = await url(id); if (w) w.location = u; else download(u, 'Dokument.pdf'); return; }
     await FileViewer.openDocumentFromLocalPath({ path: await toCache('Dokument.pdf', await loadBlob(id)) });
@@ -119,17 +119,22 @@ const fb = window.fb = {
     try {
       const pw = Array.from(crypto.getRandomValues(new Uint8Array(24)), x => x.toString(36)).join('') + 'A1!';
       const u = (await createUserWithEmailAndPassword(a, email, pw)).user;
-      await setDoc(doc(db, 'members/' + u.uid), { name, email, role: 'mitglied' });
+      await setDoc(doc(db, 'mails/' + u.uid), { email });
+      await setDoc(doc(db, 'members/' + u.uid), { name, role: 'mitglied' });
       await sendPasswordResetEmail(a, email);
     } finally { await signOut(a).catch(() => {}); await deleteApp(second).catch(() => {}); }
   },
   // Einladung: langer Zufallscode, gilt 7 Tage und nur einmal (geprüft in firestore.rules)
-  async invite(fuer) {
+  async invite(fuer, geraet) {
     if (!navigator.onLine) throw { user: 'Zum Einladen brauchst du Internet.' };
-    await sent(setDoc(doc(db, 'invites/' + newId() + newId().slice(0, 8)), { fuer, by: fb.me.id, usedBy: null, expires: Timestamp.fromMillis(Date.now() + 7 * 864e5) }));
+    await sent(setDoc(doc(db, 'invites/' + newId() + newId().slice(0, 8)), { fuer, geraet, by: fb.me.id, usedBy: null, expires: Timestamp.fromMillis(Date.now() + 7 * 864e5) }));
   },
   inviteLink: code => WEB + '#einladung-' + code,
   dropInvite: code => sent(deleteDoc(doc(db, 'invites/' + code))),
+  async rename(name) { await sent(setDoc(doc(db, 'members/' + fb.me.id), { name }, { merge: true })); fb.me.name = name; },
+  async removeMember(id) { // Ohne Mitgliedseintrag lassen die Regeln niemanden mehr herein
+    await deleteDoc(doc(db, 'members/' + id)); await deleteDoc(doc(db, 'mails/' + id));
+  },
   setRole: (id, role) => sent(setDoc(doc(db, 'members/' + id), { role }, { merge: true })),
   async logout() { await signOut(auth); await terminate(db).catch(() => {}); await clearIndexedDbPersistence(db).catch(() => {}); location.reload(); },
   async askNotify() { return native && (await LocalNotifications.requestPermissions()).display === 'granted'; },
@@ -153,7 +158,8 @@ async function redeem(user, name) {
   const i = (await getDoc(inv)).data();
   if (!i || i.usedBy || i.expires.toMillis() < Date.now()) return false;
   const b = writeBatch(db);
-  b.set(me, { name, email: user.email, role: 'mitglied', invite: code });
+  b.set(me, { name, role: 'mitglied', invite: code });
+  b.set(doc(db, 'mails/' + user.uid), { email: user.email });
   b.update(inv, { usedBy: user.uid });
   await b.commit();
   return true;
@@ -165,11 +171,11 @@ async function admit(user) {
   let m = s.data();
   if (!m && s.metadata.fromCache) return 'offline';
   if (!m) { // Nur die in den Regeln eingetragenen Verwalter dürfen sich selbst eintragen
-    m = { name: (user.email || '').split('@')[0], email: user.email, role: 'chef' };
+    m = { name: (user.email || '').split('@')[0], role: 'chef' };
     try { await setDoc(ref, m); } catch { return 'no'; }
   }
   if (!['chef', 'mitglied'].includes(m.role)) return 'no';
-  fb.me = { id: user.uid, ...m };
+  fb.me = { id: user.uid, ...m, email: user.email };
   return 'ok';
 }
 document.addEventListener('DOMContentLoaded', () => {
@@ -221,6 +227,11 @@ document.addEventListener('DOMContentLoaded', () => {
 window.claude = { use: async n => { await access; return n === 'db' ? dbApi : n === 'assets' ? assetsApi : null; } };
 access.then(async () => {
   onSnapshot(collection(db, 'members'), q => { fb.members = q.docs.map(d => ({ id: d.id, ...d.data() })); dispatchEvent(new Event('members')); }, () => {});
+  if (fb.me.role === 'chef') {
+    onSnapshot(collection(db, 'mails'), q => { fb.mails = Object.fromEntries(q.docs.map(d => [d.id, d.data().email])); dispatchEvent(new Event('members')); }, () => {});
+    // E-Mail-Adressen aus früheren Versionen in den geschützten Bereich verschieben
+    getDocs(collection(db, 'members')).then(async q => { for (const d of q.docs) { const { email, ...rest } = d.data(); if (email) { await setDoc(doc(db, 'mails/' + d.id), { email }); await setDoc(doc(db, 'members/' + d.id), rest); } } }).catch(() => {});
+  }
   if (fb.me.role === 'chef') onSnapshot(collection(db, 'invites'), q => { fb.invites = q.docs.map(d => ({ id: d.id, ...d.data(), until: d.data().expires?.toDate() })).filter(i => !i.usedBy); dispatchEvent(new Event('members')); }, () => {});
   if (native) try { // Gibt es bei GitHub eine neuere APK?
     const mine = +(await App.getInfo()).build, r = await (await fetch(`https://api.github.com/repos/${REPO}/releases/latest`)).json();

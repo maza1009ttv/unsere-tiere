@@ -31,12 +31,24 @@ service cloud.firestore {
       allow list: if mitglied();
       allow write: if chef();
       allow create: if request.auth != null && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['name', 'email', 'role', 'invite'])
+        && request.resource.data.keys().hasOnly(['name', 'role', 'invite'])
         && request.resource.data.role == 'mitglied'
-        && request.resource.data.email == request.auth.token.email
         && request.resource.data.name is string && request.resource.data.name.size() <= 60
         && request.resource.data.invite is string
         && eingeladen(request.resource.data.invite);
+      // Den eigenen Namen darf jeder ändern, sonst nichts
+      allow update: if mitglied() && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 60;
+    }
+    // E-Mail-Adressen: nur für Verwalter und die Person selbst
+    match /mails/{uid} {
+      allow read, write: if chef();
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['email'])
+        && request.resource.data.email == request.auth.token.email;
     }
     // Mitglieder sehen und bearbeiten nur Pferde, alles andere bleibt bei den Verwaltern
     match /pets/{id} {

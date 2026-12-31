@@ -17,7 +17,7 @@ const db = initializeFirestore(app, { localCache: persistentLocalCache({ tabMana
 const native = Capacitor.isNativePlatform();
 const $ = i => document.getElementById(i);
 const WEB = 'https://maza1009ttv.github.io/unsere-tiere/', REPO = 'maza1009ttv/unsere-tiere';
-const COLS = ['pets', 'entries', 'plans', 'docs', 'people', 'absences', 'info', 'ticks'];
+const COLS = ['pets', 'entries', 'plans', 'docs', 'people', 'absences', 'info', 'ticks', 'notes', 'costs'];
 const PART = 900 * 1024, MAXFILE = 8 * 1024 * 1024;
 
 // Ohne Netz bestätigt Firestore erst später. Nach kurzer Zeit gilt der Eintrag als lokal gespeichert.

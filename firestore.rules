@@ -71,10 +71,28 @@ service cloud.firestore {
       allow create: if chef() || (request.resource.data.pferd == true && mitglied());
       allow update: if chef() || (resource.data.pferd == true && request.resource.data.pferd == true && mitglied());
     }
+    // Rechnungen darf jeder hochladen, sehen können sie danach nur Verwalter
     match /docs/{id} {
       allow read, delete: if chef() || (resource.data.pferd == true && mitglied());
+      allow create: if chef() || ((request.resource.data.pferd == true || request.resource.data.kind == 'Rechnung') && mitglied());
+      allow update: if chef() || (resource.data.pferd == true && (request.resource.data.pferd == true || request.resource.data.kind == 'Rechnung') && mitglied());
+    }
+    // Beträge: eintragen darf jeder, lesen nur Verwalter. Mitglieder ändern nur Beträge zu Einträgen (e_...)
+    match /costs/{id} {
+      allow read: if chef();
       allow create: if chef() || (request.resource.data.pferd == true && mitglied());
-      allow update: if chef() || (resource.data.pferd == true && request.resource.data.pferd == true && mitglied());
+      allow update: if chef() || (id.matches('e_.*') && resource.data.pferd == true && request.resource.data.pferd == true && mitglied());
+      allow delete: if chef() || (id.matches('e_.*') && resource.data.pferd == true && mitglied());
+    }
+    // Schwarzes Brett: alle lesen und schreiben, ändern nur eigene Meldungen
+    match /notes/{id} {
+      allow read: if mitglied();
+      allow create: if mitglied() && request.resource.data.uid == request.auth.uid
+        && request.resource.data.text is string && request.resource.data.text.size() <= 1000;
+      allow update: if (chef() || (mitglied() && resource.data.uid == request.auth.uid))
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.text is string && request.resource.data.text.size() <= 1000;
+      allow delete: if chef() || (mitglied() && resource.data.uid == request.auth.uid);
     }
     match /absences/{id} { allow read, write: if mitglied(); }
     match /info/{id} { allow read, write: if mitglied(); }

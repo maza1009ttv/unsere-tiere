@@ -10,10 +10,33 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/members/$(request.auth.uid))
         && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role == 'mitglied');
     }
+    // Einladung gültig, noch frei und wird im selben Schritt von dieser Person verbraucht
+    function eingeladen(code) {
+      return get(/databases/$(database)/documents/invites/$(code)).data.usedBy == null
+        && get(/databases/$(database)/documents/invites/$(code)).data.expires > request.time
+        && getAfter(/databases/$(database)/documents/invites/$(code)).data.usedBy == request.auth.uid;
+    }
+    match /invites/{code} {
+      allow get: if request.auth != null;
+      allow list, create, delete: if chef();
+      allow update: if request.auth != null
+        && resource.data.usedBy == null
+        && resource.data.expires > request.time
+        && request.resource.data.usedBy == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usedBy'])
+        && getAfter(/databases/$(database)/documents/members/$(request.auth.uid)).data.invite == code;
+    }
     match /members/{uid} {
       allow get: if request.auth != null && (request.auth.uid == uid || mitglied());
       allow list: if mitglied();
       allow write: if chef();
+      allow create: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'email', 'role', 'invite'])
+        && request.resource.data.role == 'mitglied'
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.name is string && request.resource.data.name.size() <= 60
+        && request.resource.data.invite is string
+        && eingeladen(request.resource.data.invite);
     }
     match /pets/{id} {
       allow read, create, update: if mitglied();

@@ -1,7 +1,7 @@
 // Verbindet die App mit Firebase (Anmeldung, Datenbank, Fotos) und mit Android.
 import { initializeApp, deleteApp } from 'firebase/app';
-import { initializeAuth, indexedDBLocalPersistence, inMemoryPersistence, onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail, createUserWithEmailAndPassword } from 'firebase/auth';
-import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, getDoc, getDocFromCache, getDocs, setDoc, deleteDoc, onSnapshot, Bytes, terminate, clearIndexedDbPersistence } from 'firebase/firestore';
+import { initializeAuth, indexedDBLocalPersistence, inMemoryPersistence, onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail, createUserWithEmailAndPassword, deleteUser } from 'firebase/auth';
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, getDoc, getDocFromCache, getDocs, setDoc, deleteDoc, onSnapshot, writeBatch, Timestamp, Bytes, terminate, clearIndexedDbPersistence } from 'firebase/firestore';
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
@@ -16,6 +16,7 @@ auth.languageCode = 'de';
 const db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager(), cacheSizeBytes: 300 * 1024 * 1024 }) });
 const native = Capacitor.isNativePlatform();
 const $ = i => document.getElementById(i);
+const WEB = 'https://maza1009ttv.github.io/unsere-tiere/', REPO = 'maza1009ttv/unsere-tiere';
 const COLS = ['pets', 'entries', 'plans', 'docs', 'people', 'absences', 'info', 'ticks'];
 const PART = 900 * 1024, MAXFILE = 8 * 1024 * 1024;
 
@@ -86,7 +87,7 @@ async function toCache(name, blob) { // in Stücken, damit auch große Sicherung
 function download(href, name) { const a = document.createElement('a'); a.href = href; a.download = name; document.body.append(a); a.click(); a.remove(); }
 
 const fb = window.fb = {
-  native, me: null, members: [], urls, url,
+  native, me: null, members: [], invites: [], update: null, apk: `https://github.com/${REPO}/releases/latest/download/Unsere-Tiere.apk`, urls, url,
   async openPdf(id) {
     if (!native) { const w = open('', '_blank'); const u = await url(id); if (w) w.location = u; else download(u, 'Dokument.pdf'); return; }
     await FileViewer.openDocumentFromLocalPath({ path: await toCache('Dokument.pdf', await loadBlob(id)) });
@@ -120,6 +121,13 @@ const fb = window.fb = {
       await sendPasswordResetEmail(a, email);
     } finally { await signOut(a).catch(() => {}); await deleteApp(second).catch(() => {}); }
   },
+  // Einladung: langer Zufallscode, gilt 7 Tage und nur einmal (geprüft in firestore.rules)
+  async invite(fuer) {
+    if (!navigator.onLine) throw { user: 'Zum Einladen brauchst du Internet.' };
+    await sent(setDoc(doc(db, 'invites/' + newId() + newId().slice(0, 8)), { fuer, by: fb.me.id, usedBy: null, expires: Timestamp.fromMillis(Date.now() + 7 * 864e5) }));
+  },
+  inviteLink: code => WEB + '#einladung-' + code,
+  dropInvite: code => sent(deleteDoc(doc(db, 'invites/' + code))),
   setRole: (id, role) => sent(setDoc(doc(db, 'members/' + id), { role }, { merge: true })),
   async logout() { await signOut(auth); await terminate(db).catch(() => {}); await clearIndexedDbPersistence(db).catch(() => {}); location.reload(); },
   async askNotify() { return native && (await LocalNotifications.requestPermissions()).display === 'granted'; },
@@ -136,6 +144,18 @@ fb.authText = e => AUTH[e?.code] || 'Das hat nicht geklappt. Bitte versuche es n
 const say = (m, good) => { $('lmsg').textContent = m; $('lmsg').className = good ? '' : 'late'; $('lmsg').hidden = !m; };
 const showLogin = blocked => { $('login').hidden = false; $('lform').hidden = blocked; $('lout').hidden = !blocked; $('lwait').hidden = true; };
 
+let code = /^#einladung-(\w{20,64})$/.exec(location.hash)?.[1], joining = false;
+async function redeem(user, name) {
+  const inv = doc(db, 'invites/' + code), me = doc(db, 'members/' + user.uid);
+  if ((await getDoc(me)).exists()) return true; // schon Mitglied
+  const i = (await getDoc(inv)).data();
+  if (!i || i.usedBy || i.expires.toMillis() < Date.now()) return false;
+  const b = writeBatch(db);
+  b.set(me, { name, email: user.email, role: 'mitglied', invite: code });
+  b.update(inv, { usedBy: user.uid });
+  await b.commit();
+  return true;
+}
 let ready; const access = new Promise(r => { ready = r; });
 async function admit(user) {
   const ref = doc(db, 'members/' + user.uid);
@@ -152,7 +172,9 @@ async function admit(user) {
 }
 document.addEventListener('DOMContentLoaded', () => {
   onAuthStateChanged(auth, async user => {
-    if (!user) return showLogin(false);
+    if (joining) return;
+    if (!user) { if (!code) return showLogin(false); $('login').hidden = false; $('lwait').hidden = true; $('jform').hidden = false; return; }
+    if (code) { code = null; history.replaceState(null, '', location.pathname); }
     const r = await admit(user);
     if (r === 'ok') { $('login').hidden = true; say(''); ready(); return; }
     showLogin(true);
@@ -163,6 +185,31 @@ document.addEventListener('DOMContentLoaded', () => {
     try { await signInWithEmailAndPassword(auth, $('lmail').value.trim(), $('lpw').value); $('lpw').value = ''; } catch (x) { say(fb.authText(x)); }
     $('lgo').disabled = false;
   };
+  $('jhave').onclick = () => { $('jform').hidden = true; say(''); showLogin(false); };
+  $('jform').onsubmit = async e => {
+    e.preventDefault(); say('');
+    const name = $('jname').value.trim().slice(0, 60), mail = $('jmail').value.trim(), pw = $('jpw').value;
+    if (!name || !mail) return say('Bitte Name und E-Mail ausfüllen.');
+    if (pw.length < 8) return say('Das Passwort braucht mindestens 8 Zeichen.');
+    joining = true; $('jgo').disabled = true;
+    let fresh = null;
+    try {
+      let user;
+      try { user = fresh = (await createUserWithEmailAndPassword(auth, mail, pw)).user; }
+      catch (x) { if (x?.code !== 'auth/email-already-in-use') throw x; user = (await signInWithEmailAndPassword(auth, mail, pw)).user; }
+      if (!await redeem(user, name)) throw { user: 'Diese Einladung ist abgelaufen oder wurde schon benutzt. Bitte lass dir eine neue schicken.' };
+      fresh = null; code = null; history.replaceState(null, '', location.pathname);
+      const r = await admit(user); if (r !== 'ok') throw { user: r === 'no' ? 'Dieses Konto ist gesperrt. Bitte frag die Verwalter der App.' : 'Fast fertig. Bitte lade die Seite noch einmal neu.' };
+      $('jpw').value = ''; $('jform').hidden = true; $('jdone').hidden = false;
+      const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1);
+      $('jand').hidden = !/Android/i.test(navigator.userAgent); $('jios').hidden = !ios; $('japk').href = fb.apk;
+    } catch (x) {
+      if (fresh) await deleteUser(fresh).catch(() => {}); else if (auth.currentUser) await signOut(auth).catch(() => {});
+      say(x?.user || (x?.code === 'auth/invalid-credential' ? 'Für diese E-Mail gibt es schon ein Konto, aber das Passwort passt nicht.' : x?.code === 'auth/weak-password' ? 'Bitte wähle ein stärkeres Passwort.' : fb.authText(x)));
+    }
+    joining = false; $('jgo').disabled = false;
+  };
+  $('jweb').onclick = () => { $('login').hidden = true; ready(); };
   $('lreset').onclick = async () => {
     const m = $('lmail').value.trim(); if (!m) return say('Trag zuerst oben deine E-Mail-Adresse ein.');
     try { await sendPasswordResetEmail(auth, m); say('Falls es das Konto gibt, ist eine E-Mail unterwegs. Schau auch im Spam-Ordner nach.', true); } catch (x) { say(fb.authText(x)); }
@@ -170,7 +217,15 @@ document.addEventListener('DOMContentLoaded', () => {
   $('lout').onclick = () => fb.logout();
 });
 window.claude = { use: async n => { await access; return n === 'db' ? dbApi : n === 'assets' ? assetsApi : null; } };
-access.then(() => onSnapshot(collection(db, 'members'), q => { fb.members = q.docs.map(d => ({ id: d.id, ...d.data() })); dispatchEvent(new Event('members')); }, () => {}));
+access.then(async () => {
+  onSnapshot(collection(db, 'members'), q => { fb.members = q.docs.map(d => ({ id: d.id, ...d.data() })); dispatchEvent(new Event('members')); }, () => {});
+  if (fb.me.role === 'chef') onSnapshot(collection(db, 'invites'), q => { fb.invites = q.docs.map(d => ({ id: d.id, ...d.data(), until: d.data().expires?.toDate() })).filter(i => !i.usedBy); dispatchEvent(new Event('members')); }, () => {});
+  if (native) try { // Gibt es bei GitHub eine neuere APK?
+    const mine = +(await App.getInfo()).build, r = await (await fetch(`https://api.github.com/repos/${REPO}/releases/latest`)).json();
+    const n = +/^v1\.(\d+)$/.exec(r.tag_name)?.[1];
+    if (n > mine && r.assets?.some(a => a.name === 'Unsere-Tiere.apk')) { fb.update = r.tag_name.slice(1); dispatchEvent(new Event('members')); }
+  } catch { /* ohne Netz kein Hinweis */ }
+});
 
 if (native) App.addListener('backButton', () => {
   const d = [...document.querySelectorAll('dialog[open]')].pop();
